@@ -27,8 +27,10 @@ Where things end up:
 | `/usr/local/etc/sway/config.d/` | distro and host sway parts |
 | `/usr/local/etc/desktop-session.d/*.sh` | host env sourced by `sway-session` and `plasma-session` (sets `SWAY_FLAGS`) |
 | `/usr/local/bin/` | `sway-session`, `plasma-session`, `bar-toggle`, screenshot scripts, `sunshine-session`, `sway-headless-fallback` |
-| `/usr/local/etc/xdg/` | foot config; `/etc/profile.d/sway-dotfiles.sh` puts this first in `XDG_CONFIG_DIRS` so the distro's own `/etc/xdg` files stay untouched (GTK theming is set via `gsettings` in the sway config) |
+| `/usr/local/etc/xdg/` | foot config; `/etc/profile.d/sway-dotfiles.sh` puts this first in `XDG_CONFIG_DIRS` so the distro's own `/etc/xdg` files stay untouched |
+| `/etc/gtk-3.0/settings.ini` | dark preference for GTK 3 apps and portals (`xdg-desktop-portal-gtk`, `polkit-gnome`); GTK 4 reads `color-scheme` via `gsettings` in the sway config |
 | `/etc/xdg/kdeglobals`, `/etc/xdg/mimeapps.list` | Breeze Dark for Qt apps, Firefox as default browser |
+| `/var/lib/flatpak/overrides/global` | dark theme env overrides for sandboxed GTK 3 and Qt 6 Flatpak apps |
 | `/etc/swaylock/config`, `/etc/fonts/local.conf`, `/etc/mpv/mpv.conf` | lock colour, font rendering, mpv |
 | `/etc/pipewire/…`, `/etc/wireplumber/…` | PipeWire and WirePlumber drop-ins |
 | `/usr/local/share/sway-dotfiles/sunshine.conf` | opt-in Sunshine snippet (see below) |
@@ -46,8 +48,8 @@ sudo ./install.sh
 
 Every file becomes a relative symlink into the repo, so editing the repo
 changes every user's desktop immediately (sway: run `swaymsg reload` or log in
-again). On Gentoo no installed file replaces one from a package. If a target
-path is already taken, the existing file is kept under
+again). If a target path is already taken (such as Gentoo's default
+`/etc/gtk-3.0/settings.ini`), the existing file is kept under
 `/var/lib/sway-dotfiles/backup/<path>`, not next to it, because a backup inside
 a `config.d/` directory would be loaded by its glob. (Files under `etc/skel/`,
 if ever added, are copied instead of linked, since each new user must own
