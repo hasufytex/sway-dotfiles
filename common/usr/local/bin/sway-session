@@ -13,6 +13,10 @@ export SDL_VIDEODRIVER=wayland
 export _JAVA_AWT_WM_NONREPARENTING=1
 export ELECTRON_OZONE_PLATFORM_HINT=auto
 
+# Ensure /usr/local/etc/xdg is in XDG_CONFIG_DIRS even for non-POSIX login
+# shells (fish, zsh) or display managers that skip /etc/profile.d.
+[ -r /etc/profile.d/sway-dotfiles.sh ] && . /etc/profile.d/sway-dotfiles.sh
+
 SWAY_FLAGS=
 for f in /usr/local/etc/desktop-session.d/*.sh; do
     [ -r "$f" ] && . "$f"
@@ -21,12 +25,30 @@ done
 config="${XDG_CONFIG_HOME:-$HOME/.config}/sway/config"
 [ -e "$config" ] || config=/usr/local/etc/sway/config
 
-# Initialize the PAM-unlocked keyring after creating the desktop session bus.
+# On systemd (e.g. Fedora), reuse the existing user D-Bus session bus so
+# systemd --user services (PipeWire, portals, keyring) stay attached.
+runtime_bus="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bus"
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "$runtime_bus" ]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime_bus"
+fi
+if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    # SWAY_FLAGS is split into words on purpose.
+    # shellcheck disable=SC2086
+    exec sway $SWAY_FLAGS -c "$config" "$@"
+fi
+
+# On OpenRC (no systemd user bus), start a session bus and initialize the
+# PAM-unlocked keyring for this desktop session.
 # SWAY_FLAGS is split into words on purpose.
 # shellcheck disable=SC2086
 exec dbus-run-session -- sh -c '
-    keyring_env=$(gnome-keyring-daemon --start --components=pkcs11,secrets,ssh) || exit
-    eval "$keyring_env"
-    export GNOME_KEYRING_CONTROL SSH_AUTH_SOCK
+    if command -v gnome-keyring-daemon >/dev/null 2>&1; then
+        if keyring_env=$(gnome-keyring-daemon --start --components=pkcs11,secrets,ssh); then
+            eval "$keyring_env"
+            export GNOME_KEYRING_CONTROL SSH_AUTH_SOCK
+        else
+            echo "sway-session: warning: gnome-keyring-daemon failed to start" >&2
+        fi
+    fi
     exec sway "$@"
 ' sway-session $SWAY_FLAGS -c "$config" "$@"
