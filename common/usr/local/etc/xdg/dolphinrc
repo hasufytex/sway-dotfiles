@@ -1,0 +1,17 @@
+[DetailsMode]
+PreviewSize=32
+
+[General]
+BrowseThroughArchives=true
+ShowFullPathInTitlebar=true
+ShowStatusBar=FullWidth
+
+[KFileDialog Settings]
+Places Icons Auto-resize=false
+Places Icons Static Size=22
+
+[MainWindow]
+MenuBar=Disabled
+
+[PreviewSettings]
+Plugins=comicbookthumbnail,cursorthumbnail,djvuthumbnail,ebookthumbnail,directorythumbnail,imagethumbnail,jpegthumbnail,jxl,kraorathumbnail,windowsexethumbnail,windowsimagethumbnail,opendocumentthumbnail,gsthumbnail,librsvg,svgthumbnail,textthumbnail,gdk-pixbuf-thumbnailer

@@ -1,0 +1,9 @@
+# System-wide GTK 4 / GNOME interface defaults.
+# Users can override any key with gsettings without sway overwriting it.
+[org/gnome/desktop/interface]
+cursor-theme='Adwaita'
+cursor-size=24
+gtk-theme='Adwaita'
+color-scheme='prefer-dark'
+font-rendering='manual'
+font-hinting='slight'

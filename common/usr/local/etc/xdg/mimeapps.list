@@ -1,0 +1,66 @@
+[Default Applications]
+# Web, PDF, and images (Firefox)
+text/html=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+application/xhtml+xml=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+x-scheme-handler/http=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+x-scheme-handler/https=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+x-scheme-handler/about=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+x-scheme-handler/unknown=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+application/pdf=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+image/png=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+image/jpeg=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+image/gif=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+image/webp=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+image/svg+xml=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+image/avif=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+image/bmp=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+image/x-icon=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+text/xml=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+application/xml=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+application/rdf+xml=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+application/rss+xml=firefox-bin.desktop;firefox.desktop;org.mozilla.firefox.desktop;
+
+# Text & code (VS Code)
+text/plain=code.desktop;
+text/markdown=code.desktop;
+application/json=code.desktop;
+text/csv=code.desktop;
+text/x-log=code.desktop;
+text/x-shellscript=code.desktop;
+application/x-shellscript=code.desktop;
+application/yaml=code.desktop;
+
+# Audio (Strawberry)
+audio/mpeg=org.strawberrymusicplayer.strawberry.desktop;
+audio/mp3=org.strawberrymusicplayer.strawberry.desktop;
+audio/flac=org.strawberrymusicplayer.strawberry.desktop;
+audio/x-flac=org.strawberrymusicplayer.strawberry.desktop;
+audio/ogg=org.strawberrymusicplayer.strawberry.desktop;
+audio/vorbis=org.strawberrymusicplayer.strawberry.desktop;
+audio/aac=org.strawberrymusicplayer.strawberry.desktop;
+audio/mp4=org.strawberrymusicplayer.strawberry.desktop;
+audio/x-m4a=org.strawberrymusicplayer.strawberry.desktop;
+audio/wav=org.strawberrymusicplayer.strawberry.desktop;
+audio/x-wav=org.strawberrymusicplayer.strawberry.desktop;
+audio/vnd.wave=org.strawberrymusicplayer.strawberry.desktop;
+audio/opus=org.strawberrymusicplayer.strawberry.desktop;
+audio/x-ape=org.strawberrymusicplayer.strawberry.desktop;
+audio/x-wavpack=org.strawberrymusicplayer.strawberry.desktop;
+audio/x-ms-wma=org.strawberrymusicplayer.strawberry.desktop;
+audio/mpegurl=org.strawberrymusicplayer.strawberry.desktop;
+audio/x-mpegurl=org.strawberrymusicplayer.strawberry.desktop;
+audio/x-scpls=org.strawberrymusicplayer.strawberry.desktop;
+application/ogg=org.strawberrymusicplayer.strawberry.desktop;
+application/x-ogg=org.strawberrymusicplayer.strawberry.desktop;
+
+# Archives (Dolphin; overrides Prism Launcher grabbing .zip)
+application/zip=org.kde.dolphin.desktop;
+application/x-tar=org.kde.dolphin.desktop;
+application/gzip=org.kde.dolphin.desktop;
+application/x-compressed-tar=org.kde.dolphin.desktop;
+application/x-xz-compressed-tar=org.kde.dolphin.desktop;
+application/x-bzip2-compressed-tar=org.kde.dolphin.desktop;
+application/x-zstd-compressed-tar=org.kde.dolphin.desktop;
+
+[Removed Associations]
+application/zip=org.prismlauncher.PrismLauncher.desktop;

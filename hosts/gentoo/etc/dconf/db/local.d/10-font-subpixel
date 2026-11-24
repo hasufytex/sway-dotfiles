@@ -1,0 +1,4 @@
+# Landscape RGB LCD at scale 1 (matches /etc/fonts/conf.d/16-subpixel-rgb.conf).
+[org/gnome/desktop/interface]
+font-antialiasing='rgba'
+font-rgba-order='rgb'

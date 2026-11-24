@@ -11,18 +11,10 @@ default_border none
 default_floating_border none
 
 seat seat0 xcursor_theme Adwaita 24
-exec_always gsettings set org.gnome.desktop.interface cursor-theme Adwaita
-exec_always gsettings set org.gnome.desktop.interface cursor-size 24
-exec_always gsettings set org.gnome.desktop.interface gtk-theme Adwaita
-exec_always gsettings set org.gnome.desktop.interface color-scheme prefer-dark
 
-# Match font rendering across GTK and Fontconfig clients.
-exec_always gsettings set org.gnome.desktop.interface font-rendering manual
-exec_always gsettings set org.gnome.desktop.interface font-antialiasing rgba
-exec_always gsettings set org.gnome.desktop.interface font-hinting slight
-exec_always gsettings set org.gnome.desktop.interface font-rgba-order rgb
-
-exec dbus-update-activation-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP=sway
+# Push session env to D-Bus for distros without a custom session-services drop-in.
+# (Gentoo's 10-session-services.conf also runs this synchronously before portals.)
+exec dbus-update-activation-environment --all
 
 # Session services (distro) and outputs (host).
 include /etc/sway/config.d/*
@@ -34,10 +26,16 @@ exec swayidle -w \
     timeout 600 'swaylock -f' \
     before-sleep 'swaylock -f'
 
-bindsym XF86AudioRaiseVolume exec pactl set-sink-volume @DEFAULT_SINK@ +10%
-bindsym XF86AudioLowerVolume exec pactl set-sink-volume @DEFAULT_SINK@ -10%
-bindsym XF86AudioMute exec pactl set-sink-mute @DEFAULT_SINK@ toggle
-bindsym XF86AudioMicMute exec pactl set-source-mute @DEFAULT_SOURCE@ toggle
+bindsym XF86AudioRaiseVolume exec wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 10%+
+bindsym XF86AudioLowerVolume exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 10%-
+bindsym XF86AudioMute exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+bindsym XF86AudioMicMute exec wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle
+bindsym XF86AudioPrev exec playerctl previous
+bindsym XF86AudioPlay exec playerctl play-pause
+bindsym XF86AudioPause exec playerctl play-pause
+bindsym XF86AudioNext exec playerctl next
+bindsym XF86MonBrightnessDown exec brightness-step down
+bindsym XF86MonBrightnessUp exec brightness-step up
 
 set $mod Mod4
 
@@ -46,17 +44,19 @@ bindsym --no-repeat Mod1+Tab workspace back_and_forth
 floating_modifier $mod
 tiling_drag enable
 
-bindsym $mod+q exec foot
-bindsym $mod+e exec dolphin
-bindsym $mod+c kill
+# Use --to-code on character/number bindings so they keep working when
+# switched to the Bulgarian layout (translated from the first layout, us).
+bindsym --to-code $mod+q exec foot
+bindsym --to-code $mod+e exec dolphin
+bindsym --to-code $mod+c kill
 
-bindsym $mod+r exec wmenu-run -f "Liberation Mono 14" -N "#222222" -n "#888888" -S "#222222" -s "#ffffff"
-bindsym $mod+b exec bar-toggle
+bindsym --to-code $mod+r exec wmenu-run -f "Liberation Mono 14" -N "#222222" -n "#888888" -S "#222222" -s "#ffffff"
+bindsym --to-code $mod+b exec bar-toggle
 
-bindsym --no-repeat $mod+Shift+s exec screenshot_save_wl.sh
-bindsym --no-repeat $mod+Shift+f exec screenshot_fullscreen_wl.sh
+bindsym --to-code --no-repeat $mod+Shift+s exec screenshot_save_wl
+bindsym --to-code --no-repeat $mod+Shift+f exec screenshot_fullscreen_wl
 
-bindsym $mod+p floating toggle
+bindsym --to-code $mod+p floating toggle
 
 bindsym $mod+Left focus left
 bindsym $mod+Down focus down
@@ -68,18 +68,18 @@ bindsym $mod+Shift+Down move down
 bindsym $mod+Shift+Up move up
 bindsym $mod+Shift+Right move right
 
-bindsym $mod+h split h
-bindsym $mod+v split v
+bindsym --to-code $mod+h split h
+bindsym --to-code $mod+v split v
 
-bindsym $mod+t layout toggle tabbed split
-bindsym $mod+w split layout tabbed
+bindsym --to-code $mod+t layout toggle tabbed split
+bindsym --to-code $mod+w splith, layout tabbed
 
-bindsym $mod+a focus parent
+bindsym --to-code $mod+a focus parent
 
-bindsym --no-repeat $mod+Shift+minus move scratchpad
-bindsym $mod+minus scratchpad show
+bindsym --to-code --no-repeat $mod+Shift+minus move scratchpad
+bindsym --to-code $mod+minus scratchpad show
 
-bindsym --no-repeat $mod+l exec swaylock -f
+bindsym --to-code --no-repeat $mod+l exec swaylock -f
 
 set $ws1 "1"
 set $ws2 "2"
@@ -92,27 +92,27 @@ set $ws8 "8"
 set $ws9 "9"
 set $ws10 "10"
 
-bindsym $mod+1 workspace number $ws1
-bindsym $mod+2 workspace number $ws2
-bindsym $mod+3 workspace number $ws3
-bindsym $mod+4 workspace number $ws4
-bindsym $mod+5 workspace number $ws5
-bindsym $mod+6 workspace number $ws6
-bindsym $mod+7 workspace number $ws7
-bindsym $mod+8 workspace number $ws8
-bindsym $mod+9 workspace number $ws9
-bindsym $mod+0 workspace number $ws10
+bindsym --to-code $mod+1 workspace number $ws1
+bindsym --to-code $mod+2 workspace number $ws2
+bindsym --to-code $mod+3 workspace number $ws3
+bindsym --to-code $mod+4 workspace number $ws4
+bindsym --to-code $mod+5 workspace number $ws5
+bindsym --to-code $mod+6 workspace number $ws6
+bindsym --to-code $mod+7 workspace number $ws7
+bindsym --to-code $mod+8 workspace number $ws8
+bindsym --to-code $mod+9 workspace number $ws9
+bindsym --to-code $mod+0 workspace number $ws10
 
-bindsym $mod+Shift+1 move container to workspace number $ws1
-bindsym $mod+Shift+2 move container to workspace number $ws2
-bindsym $mod+Shift+3 move container to workspace number $ws3
-bindsym $mod+Shift+4 move container to workspace number $ws4
-bindsym $mod+Shift+5 move container to workspace number $ws5
-bindsym $mod+Shift+6 move container to workspace number $ws6
-bindsym $mod+Shift+7 move container to workspace number $ws7
-bindsym $mod+Shift+8 move container to workspace number $ws8
-bindsym $mod+Shift+9 move container to workspace number $ws9
-bindsym $mod+Shift+0 move container to workspace number $ws10
+bindsym --to-code $mod+Shift+1 move container to workspace number $ws1
+bindsym --to-code $mod+Shift+2 move container to workspace number $ws2
+bindsym --to-code $mod+Shift+3 move container to workspace number $ws3
+bindsym --to-code $mod+Shift+4 move container to workspace number $ws4
+bindsym --to-code $mod+Shift+5 move container to workspace number $ws5
+bindsym --to-code $mod+Shift+6 move container to workspace number $ws6
+bindsym --to-code $mod+Shift+7 move container to workspace number $ws7
+bindsym --to-code $mod+Shift+8 move container to workspace number $ws8
+bindsym --to-code $mod+Shift+9 move container to workspace number $ws9
+bindsym --to-code $mod+Shift+0 move container to workspace number $ws10
 
 mode "resize" {
         bindsym Left        resize shrink width 30 px or 30 ppt
@@ -122,7 +122,7 @@ mode "resize" {
         bindsym Return mode "default"
         bindsym Escape mode "default"
 }
-bindsym $mod+Ctrl+r mode "resize"
+bindsym --to-code $mod+Ctrl+r mode "resize"
 
 input type:keyboard {
     xkb_layout "us,bg"
