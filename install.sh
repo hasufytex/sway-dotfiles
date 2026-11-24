@@ -1,6 +1,7 @@
 #!/bin/bash
 # Link this repo's system layers into place. See README.md.
 set -euo pipefail
+umask 022
 
 usage() {
     cat <<'EOF'
@@ -20,9 +21,9 @@ symlink into this repo, so links resolve the same from a live USB
 A file that is replaced is kept under <root>/var/lib/sway-dotfiles/backup/
 (not next to it: /etc/skel is copied whole into new homes, and config.d
 globs would load it). What was installed is recorded in
-<root>/var/lib/sway-dotfiles/manifest: installing
-again removes links for files that left the repo, and --uninstall restores
-the previous state.
+<root>/var/lib/sway-dotfiles/manifest: installing again removes links for
+files that left the repo, updates /etc/dconf/db when dconf files are present,
+and --uninstall restores the previous state.
 
   --root DIR    install into the system mounted at DIR (default /)
   --host NAME   host layer to use
@@ -38,15 +39,17 @@ warn() { echo "warning: $*" >&2; }
 repo=$(dirname "$(readlink -f "$0")")
 root=/
 host=
+host_explicit=0
 distro=
+distro_explicit=0
 dry=0
 action=install
 
 while [ $# -gt 0 ]; do
     case $1 in
     --root) root=${2:?--root needs a directory}; shift 2 ;;
-    --host) host=${2:?--host needs a name}; shift 2 ;;
-    --distro) distro=${2:?--distro needs an ID}; shift 2 ;;
+    --host) host=${2:?--host needs a name}; host_explicit=1; shift 2 ;;
+    --distro) distro=${2:?--distro needs an ID}; distro_explicit=1; shift 2 ;;
     -n | --dry-run) dry=1; shift ;;
     --uninstall) action=uninstall; shift ;;
     -h | --help) usage; exit 0 ;;
@@ -100,6 +103,31 @@ prune_dirs() {
     done
 }
 
+# Recompile or clean up the dconf local binary database when we manage /etc/dconf/db/.
+sync_dconf() {
+    local had_dconf=$1 has_dconf=$2
+    local dbdir=$prefix/etc/dconf/db
+    if [ "$has_dconf" = 1 ]; then
+        if command -v dconf >/dev/null 2>&1; then
+            say update /etc/dconf/db
+            run dconf update "$dbdir"
+        else
+            warn "dconf not installed; /etc/dconf/db/local not compiled"
+        fi
+    elif [ "$had_dconf" = 1 ]; then
+        if [ -d "$dbdir/local.d" ]; then
+            if command -v dconf >/dev/null 2>&1; then
+                say update /etc/dconf/db
+                run dconf update "$dbdir"
+            fi
+        elif [ -e "$dbdir/local" ]; then
+            say remove /etc/dconf/db/local
+            run rm -f "$dbdir/local"
+            [ "$dry" = 1 ] || prune_dirs "$dbdir/local"
+        fi
+    fi
+}
+
 # Undo one manifest entry: remove our file, then restore the backup.
 remove_one() {
     local mode=$1 path=$2 dest=$prefix$2
@@ -111,6 +139,9 @@ remove_one() {
             warn "$path no longer links into the repo; left alone"
             return
         fi
+    elif [ -L "$dest" ]; then
+        warn "$path was replaced by a symlink; left alone"
+        return
     elif [ -e "$dest" ]; then
         say remove "$path"
         run rm -f "$dest"
@@ -118,10 +149,23 @@ remove_one() {
     local backup=$backups$path
     if [ -e "$backup" ] || [ -L "$backup" ]; then
         say restore "$path"
+        run mkdir -p "$(dirname "$dest")"
         run mv "$backup" "$dest"
         [ "$dry" = 1 ] || prune_dirs "$backup"
     elif [ "$dry" = 0 ]; then
         prune_dirs "$dest"
+    fi
+}
+
+# Check whether make_room would hit an existing backup before mutating anything.
+check_room() {
+    local path=$1 dest=$prefix$1
+    [ -e "$dest" ] || [ -L "$dest" ] || return 0
+    is_our_link "$dest" && return 0
+    [ "${old_mode[$path]:-}" = copy ] && return 0
+    local backup=$backups$path
+    if [ -e "$backup" ] || [ -L "$backup" ]; then
+        die "a backup of $path already exists in ${backups#"$prefix"}; move one of them away first"
     fi
 }
 
@@ -141,17 +185,19 @@ make_room() {
 }
 
 install_one() {
-    local path=$1 src=$2 dest=$prefix$1 target
+    local path=$1 src=$2 dest=$prefix$1 target mode
     case $path in
     /etc/skel/*)
-        if [ -f "$dest" ] && [ ! -L "$dest" ] && cmp -s "$src" "$dest"; then
+        [ -x "$src" ] && mode=0755 || mode=0644
+        if [ -f "$dest" ] && [ ! -L "$dest" ] && cmp -s "$src" "$dest" &&
+            { { [ "$mode" = 0755 ] && [ -x "$dest" ]; } || { [ "$mode" = 0644 ] && [ ! -x "$dest" ]; }; }; then
             say ok "$path"
             return
         fi
         make_room "$path"
         say copy "$path"
         run mkdir -p "$(dirname "$dest")"
-        run install -m 0644 "$src" "$dest"
+        run install -m "$mode" "$src" "$dest"
         ;;
     *)
         target=$(realpath -m --relative-to="$(dirname "$dest")" "$src")
@@ -169,11 +215,21 @@ install_one() {
 
 [ "$dry" = 1 ] && echo "(dry run: nothing is changed)"
 
+old_paths=()
+had_dconf=0
+if [ "${#old_mode[@]}" -gt 0 ]; then
+    mapfile -t old_paths < <(printf '%s\n' "${!old_mode[@]}" | sort -r)
+    for path in "${old_paths[@]}"; do
+        case $path in /etc/dconf/db/*) had_dconf=1; break ;; esac
+    done
+fi
+
 if [ "$action" = uninstall ]; then
     [ -r "$manifest" ] || die "nothing installed: $manifest not found"
-    for path in $(printf '%s\n' "${!old_mode[@]}" | sort -r); do
+    for path in "${old_paths[@]}"; do
         remove_one "${old_mode[$path]}" "$path"
     done
+    sync_dconf "$had_dconf" 0
     say remove "${manifest#"$prefix"}"
     run rm -f "$manifest"
     [ "$dry" = 1 ] || prune_dirs "$manifest"
@@ -182,20 +238,31 @@ fi
 
 # Pick the layers.
 if [ -z "$distro" ] && [ -r "$prefix/etc/os-release" ]; then
-    distro=$(sed -n 's/^ID=//p' "$prefix/etc/os-release" | tr -d '"'\')
+    distro=$(sed -n 's/^ID=//p' "$prefix/etc/os-release" | head -n1 | tr -d "\"'")
 fi
 if [ -z "$host" ]; then
     [ -z "$prefix" ] || die "--host is required with --root (the live system's hostname is not the target's)"
     host=$(uname -n)
 fi
 layers=("$repo/common")
-for layer in "distros/$distro" "hosts/$host"; do
-    if [ -n "${layer#*/}" ] && [ -d "$repo/$layer" ]; then
-        layers+=("$repo/$layer")
+if [ -n "$distro" ]; then
+    if [ -d "$repo/distros/$distro" ]; then
+        layers+=("$repo/distros/$distro")
+    elif [ "$distro_explicit" = 1 ]; then
+        die "no distros/$distro layer in the repo"
     else
-        warn "no $layer layer in the repo; skipping it"
+        warn "no distros/$distro layer in the repo; skipping it"
     fi
-done
+fi
+if [ -n "$host" ]; then
+    if [ -d "$repo/hosts/$host" ]; then
+        layers+=("$repo/hosts/$host")
+    elif [ "$host_explicit" = 1 ]; then
+        die "no hosts/$host layer in the repo"
+    else
+        warn "no hosts/$host layer in the repo; skipping it"
+    fi
+fi
 echo "layers: ${layers[*]#"$repo"/}"
 
 # Collect every file, refusing duplicates across layers.
@@ -210,21 +277,73 @@ for layer in "${layers[@]}"; do
     done < <(find "$layer" \( -type f -o -type l \) -print0)
 done
 
-unreadable=$(find "${layers[@]}" ! -perm -o+r -print -quit)
-[ -z "$unreadable" ] || warn "not world-readable, other users cannot use it: ${unreadable#"$repo"/}"
+new_paths=()
+has_dconf=0
+if [ "${#src_of[@]}" -gt 0 ]; then
+    mapfile -t new_paths < <(printf '%s\n' "${!src_of[@]}" | sort)
+    for path in "${new_paths[@]}"; do
+        case $path in /etc/dconf/db/*) has_dconf=1; break ;; esac
+    done
+fi
+
+# Check repo permissions and ownership: everything here runs in every user's
+# session (and /etc/profile.d runs in root login shells).
+top_dirs=("$repo")
+for d in "$repo/distros" "$repo/hosts"; do
+    [ -d "$d" ] && top_dirs+=("$d")
+done
+check_perm() {
+    local msg=$1; shift
+    local p
+    while IFS= read -r -d '' p; do
+        warn "$msg: ${p#"$repo"/}"
+    done < <("$@")
+}
+check_perm "world-writable (security risk for system-wide config)" \
+    find "${top_dirs[@]}" -maxdepth 0 -perm -o+w -print0
+check_perm "world-writable (security risk for system-wide config)" \
+    find "${layers[@]}" -not -type l -perm -o+w -print0
+check_perm "not world-readable, other users cannot use it" \
+    find "${top_dirs[@]}" -maxdepth 0 ! -perm -o+r -print0
+check_perm "not world-readable, other users cannot use it" \
+    find "${layers[@]}" -not -type l ! -perm -o+r -print0
+check_perm "directory not world-traversable, other users cannot access it" \
+    find "${top_dirs[@]}" -maxdepth 0 -type d ! -perm -o+x -print0
+check_perm "directory not world-traversable, other users cannot access it" \
+    find "${layers[@]}" -type d ! -perm -o+x -print0
+for path in "${new_paths[@]}"; do
+    case $path in
+    /usr/local/bin/*)
+        src=${src_of[$path]}
+        if [ ! -L "$src" ] && ! find "$src" -maxdepth 0 -perm -o+x | grep -q .; then
+            warn "not world-executable, other users cannot run it: ${src#"$repo"/}"
+        fi
+        ;;
+    esac
+done
+if [ "$(id -u)" = 0 ]; then
+    non_root=$(find "${top_dirs[@]}" -maxdepth 0 ! -user 0 -print -quit)
+    [ -n "$non_root" ] || non_root=$(find "${layers[@]}" ! -user 0 -print -quit)
+    [ -z "$non_root" ] || warn "repo has files not owned by root (e.g. ${non_root#"$repo"/}); run: chown -R root:wheel $repo"
+fi
+
+# Pre-flight backup conflicts before mutating anything on disk.
+for path in "${new_paths[@]}"; do
+    check_room "$path"
+done
 
 # Drop what left the repo since the last install, then install the rest.
-for path in $(printf '%s\n' "${!old_mode[@]}" | sort -r); do
+for path in "${old_paths[@]}"; do
     [ -n "${src_of[$path]:-}" ] || remove_one "${old_mode[$path]}" "$path"
 done
-paths=$(printf '%s\n' "${!src_of[@]}" | sort)
-for path in $paths; do
+for path in "${new_paths[@]}"; do
     install_one "$path" "${src_of[$path]}"
 done
+sync_dconf "$had_dconf" "$has_dconf"
 
 if [ "$dry" = 0 ]; then
     mkdir -p "$(dirname "$manifest")"
-    for path in $paths; do
+    for path in "${new_paths[@]}"; do
         case $path in /etc/skel/*) mode=copy ;; *) mode=link ;; esac
         printf '%s\t%s\n' "$mode" "$path"
     done >"$manifest.new"
@@ -234,9 +353,37 @@ fi
 # On the running system, point out commands the configs expect.
 if [ -z "$prefix" ]; then
     missing=
-    for cmd in sway swaymsg swayidle swaylock foot wmenu-run grim slurp wl-copy jq \
-        pactl gsettings dolphin dbus-run-session gnome-keyring-daemon bar; do
-        command -v "$cmd" >/dev/null || missing="$missing $cmd"
+    check_path="$PATH:/usr/local/bin"
+    for cmd in sway swaymsg swayidle swaylock foot wmenu-run grim slurp wl-copy \
+        wpctl playerctl dconf dolphin dbus-update-activation-environment \
+        gnome-keyring-daemon flock bar; do
+        PATH=$check_path command -v "$cmd" >/dev/null || missing="$missing $cmd"
     done
+    if [ "$distro" = gentoo ]; then
+        for cmd in dbus-run-session gentoo-pipewire-launcher; do
+            PATH=$check_path command -v "$cmd" >/dev/null || missing="$missing $cmd"
+        done
+        for helper in /usr/libexec/xdg-desktop-portal /usr/libexec/xdg-desktop-portal-wlr \
+            /usr/libexec/polkit-gnome-authentication-agent-1; do
+            [ -x "$helper" ] || missing="$missing $helper"
+        done
+    elif [ "$distro" = fedora ]; then
+        for helper in /usr/libexec/xdg-desktop-portal /usr/libexec/xdg-desktop-portal-wlr; do
+            [ -x "$helper" ] || missing="$missing $helper"
+        done
+        polkit_ok=0
+        for agent in /usr/libexec/kf6/polkit-kde-authentication-agent-1 \
+            /usr/libexec/polkit-mate-authentication-agent-1 \
+            /usr/libexec/lxqt-policykit-agent \
+            /usr/libexec/polkit-gnome-authentication-agent-1; do
+            [ -x "$agent" ] && polkit_ok=1 && break
+        done
+        [ "$polkit_ok" = 1 ] || missing="$missing polkit-agent"
+    fi
+    if [ -n "$(ls -A /sys/class/backlight 2>/dev/null)" ]; then
+        PATH=$check_path command -v light >/dev/null || missing="$missing light"
+    else
+        PATH=$check_path command -v ddcutil >/dev/null || missing="$missing ddcutil"
+    fi
     [ -z "$missing" ] || warn "commands used by the configs but not installed:$missing"
 fi

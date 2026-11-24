@@ -26,13 +26,13 @@ Where things end up:
 | `/usr/local/etc/sway/config` | main sway config, used by `sway-session` when the user has no `~/.config/sway/config` |
 | `/usr/local/etc/sway/config.d/` | distro and host sway parts |
 | `/usr/local/etc/desktop-session.d/*.sh` | host env sourced by `sway-session` and `plasma-session` (sets `SWAY_FLAGS`) |
-| `/usr/local/bin/` | `sway-session`, `plasma-session`, `bar-toggle`, screenshot scripts, `sunshine-session`, `sway-headless-fallback` |
-| `/usr/local/etc/xdg/` | foot config; `/etc/profile.d/sway-dotfiles.sh` puts this first in `XDG_CONFIG_DIRS` so the distro's own `/etc/xdg` files stay untouched |
-| `/etc/gtk-3.0/settings.ini` | dark preference for GTK 3 apps and portals (`xdg-desktop-portal-gtk`, `polkit-gnome`); GTK 4 reads `color-scheme` via `gsettings` in the sway config |
-| `/etc/xdg/kdeglobals`, `/etc/xdg/mimeapps.list` | Breeze Dark for Qt apps, Firefox as default browser |
-| `/var/lib/flatpak/overrides/global` | dark theme env overrides for sandboxed GTK 3 and Qt 6 Flatpak apps |
-| `/etc/swaylock/config`, `/etc/fonts/local.conf`, `/etc/mpv/mpv.conf` | lock colour, font rendering, mpv |
-| `/etc/pipewire/…`, `/etc/wireplumber/…` | PipeWire and WirePlumber drop-ins |
+| `/usr/local/bin/` | `sway-session`, `plasma-session`, `bar-toggle`, `brightness-step`, screenshot scripts, `sunshine-session`, `sway-headless-fallback`, plus host app wrappers (`lutris`, `unityhub`) |
+| `/usr/local/etc/xdg/` | `foot/foot.ini`, `kdeglobals` (Breeze Dark for Qt apps), `dolphinrc` & `kiorc` (Dolphin defaults), `mimeapps.list` (default apps); `/etc/profile.d/sway-dotfiles.sh` (and the session wrappers) puts this first in `XDG_CONFIG_DIRS` so the distro's own `/etc/xdg` files stay untouched, and adds `~/.local/bin` to `PATH` when present |
+| `/etc/gtk-3.0/settings.ini` | dark preference for GTK 3 apps and portals (`xdg-desktop-portal-gtk`, `polkit-gnome`) |
+| `/etc/dconf/profile/user`, `/etc/dconf/db/local.d/` | system-wide GTK 4 / GNOME defaults (`color-scheme`, cursor, font hinting/subpixel), compiled into `/etc/dconf/db/local` by `install.sh` (`dconf update`) so users can override any key with `gsettings` |
+| `/var/lib/flatpak/overrides/` | `global` dark theme env overrides and host per-app overrides (e.g. `net.lutris.Lutris`; edit in the repo since `sudo flatpak override` replaces the symlink) |
+| `/etc/swaylock/config`, `/etc/fonts/conf.d/15-*.conf`, `/etc/mpv/mpv.conf` | lock colour, font rendering (loaded before `50-user.conf` so users can override), mpv |
+| `/etc/pipewire/…`, `/etc/wireplumber/…`, `/etc/udev/rules.d/…` | PipeWire/WirePlumber drop-ins and host peripheral udev rules |
 | `/usr/local/share/sway-dotfiles/sunshine.conf` | opt-in Sunshine snippet (see below) |
 
 Lookup order is always: the user's own `~/.config` first, then these
@@ -48,7 +48,8 @@ sudo ./install.sh
 
 Every file becomes a relative symlink into the repo, so editing the repo
 changes every user's desktop immediately (sway: run `swaymsg reload` or log in
-again). If a target path is already taken (such as Gentoo's default
+again; dconf keyfiles under `etc/dconf/db/`: re-run `sudo ./install.sh` or
+`sudo dconf update`). If a target path is already taken (such as Gentoo's default
 `/etc/gtk-3.0/settings.ini`), the existing file is kept under
 `/var/lib/sway-dotfiles/backup/<path>`, not next to it, because a backup inside
 a `config.d/` directory would be loaded by its glob. (Files under `etc/skel/`,
@@ -78,7 +79,8 @@ git clone https://github.com/hasufytex/bar /mnt/gentoo/usr/local/src/bar
 
 The links are relative, so they work after boot. If the machine is new, add
 `hosts/<new-hostname>/` first (copy `hosts/gentoo/` and change the output
-names, GPU env and audio device). For another distro, add
+names, GPU env and audio device). `distros/gentoo/` (OpenRC) and
+`distros/fedora/` (systemd) are included; for another distro, add
 `distros/<ID>/usr/local/etc/sway/config.d/` with that distro's way of
 starting PipeWire, the portals and the polkit agent. Build the bar from the
 chroot once its dependencies are installed.
@@ -101,7 +103,8 @@ git -C /usr/local/src/bar config core.sharedRepository group
 `safe.directory` is needed because git refuses to work in a repo owned by
 another user (root).
 
-`install.sh` warns about repo files that other users cannot read.
+`install.sh` warns about repo files that are world-writable, not
+world-readable/executable, or not owned by root.
 
 ## New users
 
