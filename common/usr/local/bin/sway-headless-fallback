@@ -1,10 +1,36 @@
 #!/bin/sh
-# Keep exactly one display for screen capture (Sunshine): the virtual
-# HEADLESS-1 output is enabled only while no real output is active (monitor
-# unplugged, switched off or disabled), so capture always has a screen.
+# Keep exactly one display for screen capture (Sunshine): a virtual HEADLESS-*
+# output is enabled only while no real output is active (monitor unplugged,
+# switched off or disabled), so capture always has a screen.
 # Started from /usr/local/share/sway-dotfiles/sunshine.conf.
 
-VIRT=HEADLESS-1
+uid=$(id -u)
+pidfile="${XDG_RUNTIME_DIR:-/tmp}/sway-headless-fallback-$uid.pid"
+
+# Replace any previous copy of this script for this user.
+if [ -r "$pidfile" ]; then
+    old=$(cat "$pidfile")
+    if [ -n "$old" ] && [ "$old" != "$$" ] &&
+        tr '\0' ' ' < "/proc/$old/cmdline" 2>/dev/null | grep -q '/sway-headless-fallback'; then
+        kill "$old" 2>/dev/null
+        timeout 5 tail --pid="$old" -f /dev/null
+    fi
+fi
+echo $$ > "$pidfile"
+
+cleanup() {
+    trap - TERM INT HUP EXIT
+    [ -n "${sub_pid:-}" ] && kill "$sub_pid" 2>/dev/null
+    [ -n "${fifo:-}" ] && rm -f "$fifo"
+    [ "$(cat "$pidfile" 2>/dev/null)" = "$$" ] && rm -f "$pidfile"
+    exit 0
+}
+trap cleanup TERM INT HUP EXIT
+
+find_virt() {
+    swaymsg -t get_outputs -r |
+        jq -r 'first(.[] | select(.name | startswith("HEADLESS-")) | .name) // empty'
+}
 
 real_active() {
     swaymsg -t get_outputs -r |
@@ -24,9 +50,22 @@ update() {
     fi
 }
 
-# Create the virtual output once per sway session.
-swaymsg -t get_outputs -r | jq -e --arg n "$VIRT" 'any(.[]; .name == $n)' >/dev/null ||
+# Reuse an existing virtual output, or create one once per sway session.
+VIRT=$(find_virt)
+if [ -z "$VIRT" ]; then
     swaymsg -q create_output
+    VIRT=$(find_virt)
+fi
+[ -n "$VIRT" ] || exit 1
 
 update
-swaymsg -t subscribe -m '["output"]' | while read -r _; do update; done
+
+fifo="${XDG_RUNTIME_DIR:-/tmp}/sway-headless-fallback-$uid.$$.fifo"
+rm -f "$fifo"
+mkfifo "$fifo"
+swaymsg -t subscribe -m '["output"]' >"$fifo" 2>/dev/null &
+sub_pid=$!
+
+while read -r _; do
+    update
+done <"$fifo"

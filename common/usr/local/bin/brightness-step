@@ -1,0 +1,19 @@
+#!/bin/sh
+# Step display brightness up or down.
+# Uses light on laptops (/sys/class/backlight) and ddcutil on external monitors.
+set -e
+
+case "${1:-}" in
+  up)   light_flag=-A; ddc_op=+ ;;
+  down) light_flag=-U; ddc_op=- ;;
+  *)    echo "usage: $0 up|down [step]" >&2; exit 2 ;;
+esac
+
+if [ -n "$(ls -A /sys/class/backlight 2>/dev/null)" ]; then
+  exec light "$light_flag" "${2:-5}"
+fi
+
+lock="${XDG_RUNTIME_DIR:-/tmp}/brightness-step-$(id -u).lock"
+exec 9>"$lock"
+flock -n 9 || exit 0
+ddcutil --noverify setvcp 10 "$ddc_op" "${2:-10}"

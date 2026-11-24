@@ -6,7 +6,7 @@
 # its "shutdown" event, or when its socket closes if sway crashes, and the
 # restart loop just waits for Sunshine to exit.
 
-pidfile="${XDG_RUNTIME_DIR:-/tmp}/sunshine-session.pid"
+pidfile="${XDG_RUNTIME_DIR:-/tmp}/sunshine-session-$(id -u).pid"
 
 # Replace the previous copy of this script (found through its PID file, and
 # only if that PID is still this script). Its own cleanup stops its Sunshine.
@@ -25,6 +25,11 @@ cleanup() {
     trap - TERM INT HUP
     kill "$loop" "$watcher" 2>/dev/null
     pkill -x -U "$(id -u)" sunshine
+    if command -v pwait >/dev/null 2>&1; then
+        timeout 3 pwait -x -U "$(id -u)" sunshine 2>/dev/null || true
+    elif pgrep -x -U "$(id -u)" sunshine >/dev/null 2>&1; then
+        sleep 1
+    fi
     [ "$(cat "$pidfile" 2>/dev/null)" = "$$" ] && rm -f "$pidfile"
     exit 0
 }

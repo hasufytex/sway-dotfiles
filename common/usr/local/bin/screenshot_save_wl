@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 # Capture selected area, save to ~/Pictures/Screenshots, and copy to clipboard.
 set -e
 
@@ -7,5 +7,6 @@ GEOMETRY=$(slurp) || exit 0
 
 mkdir -p "$HOME/Pictures/Screenshots"
 FILE="$HOME/Pictures/Screenshots/screenshot_$(date +'%Y-%m-%d_%H-%M-%S').png"
+[ -e "$FILE" ] && FILE="${FILE%.png}_$(date +'%3N').png"
 grim -g "$GEOMETRY" "$FILE"
 wl-copy -t image/png < "$FILE"
