@@ -1,0 +1,4 @@
+#!/bin/sh
+# Unity Hub launcher. Uses Xwayland to avoid the Hub Electron Wayland/Vulkan conflict.
+export GDK_BACKEND=x11
+exec /opt/unity/hub/UnityHub.AppImage --ozone-platform=x11 "$@"

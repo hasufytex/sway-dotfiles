@@ -1,0 +1,8 @@
+[Context]
+filesystems=!~/.var/app/com.valvesoftware.Steam;xdg-data/umu:create;!/run/media;!home;!/media;!~/.config/MangoHud;/games;xdg-data/Steam/compatibilitytools.d:create;!~/Games;
+
+[Session Bus Policy]
+org.freedesktop.Flatpak=none
+
+[System Bus Policy]
+org.freedesktop.UDisks2=none

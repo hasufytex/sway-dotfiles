@@ -1,0 +1,2 @@
+#!/bin/sh
+exec flatpak run --filesystem=/games net.lutris.Lutris "$@"
