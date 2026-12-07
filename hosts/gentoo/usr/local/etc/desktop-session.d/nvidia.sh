@@ -7,6 +7,7 @@ export __GL_GSYNC_ALLOWED=1
 export __GL_VRR_ALLOWED=1
 export __GL_SYNC_TO_VBLANK=0
 export MOZ_DISABLE_RDD_SANDBOX=1   # required by nvidia-vaapi-driver; sandbox blocks NVDEC init
+export WLR_RENDERER=vulkan
 
 # sway refuses to start on the proprietary driver without this flag.
 SWAY_FLAGS="$SWAY_FLAGS --unsupported-gpu"
