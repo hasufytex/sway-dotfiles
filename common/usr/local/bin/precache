@@ -1,0 +1,402 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SELF="$(realpath -e "$0")"
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/precache"
+LIST_FILE="$CONFIG_DIR/dirs.list"
+LIBS_FILE="$CONFIG_DIR/libs.list"
+LOG_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/precache.log"
+
+# --- Tunable knobs ---
+JOBS="${JOBS:-12}"      # Parallel vmtouch workers (override with JOBS=N; great for multi-queue NVMe)
+MAX_FILE_SIZE="512M"    # Skip individual files larger than this (e.g. ISOs, videos)
+MIN_AVAIL_MB=4096       # Stop precaching if MemAvailable drops below 4 GiB
+FANOUT_SUBDIRS=4        # Split dirs with >= N subdirs across parallel workers
+IGNORE_PATTERNS=(Cache) # Directory/file names to skip (e.g. Electron HTTP Cache)
+ATTR_NAME="user.precache"
+
+VMTOUCH_OPTS=(-F -m "$MAX_FILE_SIZE")
+for _pat in "${IGNORE_PATTERNS[@]}"; do
+    VMTOUCH_OPTS+=(-i "$_pat")
+done
+unset _pat
+
+mkdir -p "$CONFIG_DIR" "$(dirname "$LOG_FILE")"
+touch "$LIST_FILE" "$LIBS_FILE"
+
+avail_mb() {
+    awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo
+}
+
+has_flag() {
+    [[ "$(getfattr -n "$ATTR_NAME" --only-values "$1" 2>/dev/null || true)" == "1" ]]
+}
+
+# Run vmtouch without noisy symlink warnings (keeps real errors and summaries)
+run_vmtouch() {
+    vmtouch "$@" 2>&1 | awk '!/^vmtouch: WARNING: not following symbolic link /'
+}
+
+# Read non-comment, non-empty lines from a list file
+read_list() {
+    local file="$1"
+    local line
+    while IFS= read -r line; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [[ -z "$line" || "$line" == \#* ]] && continue
+        [[ "$line" != "/" ]] && line="${line%/}"
+        printf '%s\n' "$line"
+    done < "$file"
+}
+
+# Yield deduplicated directory entries in original dirs.list order (parents override children).
+# Preserves symlinks stored in dirs.list (e.g. /opt/blender) and compares resolved paths for dedup.
+iter_entries() {
+    local -a raw=()
+    local -a resolved_list=()
+    local p r
+    while IFS= read -r p; do
+        raw+=("$p")
+        r="$(realpath -e "$p" 2>/dev/null || printf '%s' "$p")"
+        resolved_list+=("$r")
+    done < <(read_list "$LIST_FILE")
+
+    (( ${#raw[@]} == 0 )) && return 0
+
+    local -A keep_resolved=()
+    local -a kept=()
+    local parent covered
+    while IFS= read -r r; do
+        covered=0
+        for parent in "${kept[@]}"; do
+            if [[ "$r" == "$parent" || "$r" == "$parent"/* ]]; then
+                covered=1
+                break
+            fi
+        done
+        if (( ! covered )); then
+            kept+=("$r")
+            keep_resolved["$r"]=1
+        fi
+    done < <(printf '%s\n' "${resolved_list[@]}" | awk '{ print length($0) "\t" $0 }' | sort -n | cut -f2-)
+
+    local -A emitted=()
+    local i
+    for (( i = 0; i < ${#raw[@]}; i++ )); do
+        p="${raw[$i]}"
+        r="${resolved_list[$i]}"
+        if [[ -n "${keep_resolved[$r]:-}" && -z "${emitted[$r]:-}" ]]; then
+            emitted["$r"]=1
+            printf '%s\n' "$p"
+        fi
+    done
+}
+
+# Resolve all binaries in libs.list + their dynamic .so dependencies (NUL-delimited)
+collect_lib_files_nul() {
+    local -a bins=()
+    local b resolved
+    while IFS= read -r b; do
+        resolved="$(realpath -e "$b" 2>/dev/null || true)"
+        [[ -f "$resolved" ]] && bins+=("$resolved")
+    done < <(read_list "$LIBS_FILE")
+
+    (( ${#bins[@]} == 0 )) && return 0
+
+    {
+        printf '%s\n' "${bins[@]}"
+        ldd "${bins[@]}" 2>/dev/null | awk '/=> \// { print $3 } /^\t\// { print $1 }'
+    } | sort -u | while IFS= read -r f; do
+        resolved="$(realpath -e "$f" 2>/dev/null || true)"
+        [[ -f "$resolved" ]] && printf '%s\0' "$resolved"
+    done | sort -zu
+}
+
+cmd_add() {
+    # realpath -s preserves symlink names (like /opt/blender) while normalizing . and ..
+    local target resolved
+    target="$(realpath -s "$1")"
+    [[ -e "$target" ]] || { echo "Error: path not found: $target" >&2; exit 1; }
+    resolved="$(realpath -e "$target")"
+
+    local existing existing_res
+    while IFS= read -r existing; do
+        existing_res="$(realpath -e "$existing" 2>/dev/null || printf '%s' "$existing")"
+        if [[ "$resolved" == "$existing_res" ]]; then
+            echo "Already listed: $existing"
+            return
+        elif [[ "$resolved" == "$existing_res"/* ]]; then
+            echo "Already covered by parent: $existing (skipping $target)"
+            return
+        fi
+    done < <(iter_entries)
+
+    if [[ -O "$resolved" ]]; then
+        setfattr -n "$ATTR_NAME" -v 1 "$resolved"
+    else
+        echo "Note: $target is not owned by $USER — skipping xattr, tracking in index only."
+    fi
+
+    local tmp line trimmed line_res
+    tmp="$(mktemp)"
+    while IFS= read -r line; do
+        trimmed="${line%/}"
+        if [[ -n "$trimmed" && "$trimmed" != \#* ]]; then
+            line_res="$(realpath -e "$trimmed" 2>/dev/null || printf '%s' "$trimmed")"
+            if [[ "$line_res" == "$resolved"/* ]]; then
+                echo "Pruned redundant child: $trimmed (now covered by $target)"
+                continue
+            fi
+        fi
+        printf '%s\n' "$line" >> "$tmp"
+    done < "$LIST_FILE"
+    printf '%s\n' "$target" >> "$tmp"
+    mv "$tmp" "$LIST_FILE"
+    echo "Added: $target"
+}
+
+cmd_remove() {
+    local target resolved
+    target="$(realpath -s "$1")"
+    resolved="$(realpath -m "$target")"
+
+    if [[ -e "$resolved" && -O "$resolved" ]]; then
+        setfattr -x "$ATTR_NAME" "$resolved" 2>/dev/null || true
+    fi
+
+    local tmp
+    tmp="$(mktemp)"
+    grep -vxF -e "$target" -e "$resolved" "$LIST_FILE" > "$tmp" || true
+    mv "$tmp" "$LIST_FILE"
+    echo "Removed: $target"
+}
+
+cmd_add_libs() {
+    local arg target resolved
+    for arg in "$@"; do
+        if [[ -e "$arg" ]]; then
+            target="$(realpath -s "$arg")"
+        elif command -v "$arg" >/dev/null 2>&1; then
+            target="$(realpath -s "$(command -v "$arg")")"
+        else
+            echo "Error: binary not found: $arg" >&2
+            exit 1
+        fi
+
+        resolved="$(realpath -e "$target")"
+        [[ -f "$resolved" ]] || { echo "Error: not a file: $target" >&2; exit 1; }
+
+        if grep -qxF "$target" "$LIBS_FILE"; then
+            echo "Already in libs.list: $target"
+        else
+            printf '%s\n' "$target" >> "$LIBS_FILE"
+            echo "Added libs for: $target"
+        fi
+    done
+}
+
+cmd_remove_libs() {
+    local target resolved tmp
+    target="$(realpath -s "$1")"
+    resolved="$(realpath -m "$target")"
+    tmp="$(mktemp)"
+    grep -vxF -e "$target" -e "$resolved" "$LIBS_FILE" > "$tmp" || true
+    mv "$tmp" "$LIBS_FILE"
+    echo "Removed from libs.list: $target"
+}
+
+cmd_list() {
+    local entries libs
+    entries="$(iter_entries)"
+    libs="$(read_list "$LIBS_FILE")"
+
+    echo "=== Directories ($LIST_FILE) ==="
+    if [[ -z "$entries" ]]; then
+        echo "  (none — use: precache add <path>)"
+    else
+        printf '%s\n' "$entries"
+    fi
+
+    echo "=== Shared-lib binaries ($LIBS_FILE) ==="
+    if [[ -z "$libs" ]]; then
+        echo "  (none — use: precache add-libs <binary>)"
+    else
+        printf '%s\n' "$libs"
+    fi
+}
+
+cmd_status() {
+    local lib_batch
+    lib_batch="$(mktemp)"
+    trap 'rm -f "$lib_batch"' RETURN
+
+    collect_lib_files_nul > "$lib_batch"
+    if [[ -s "$lib_batch" ]]; then
+        echo "=== Shared Libraries (from libs.list) ==="
+        run_vmtouch -0 -b "$lib_batch" "${VMTOUCH_OPTS[@]}"
+    fi
+
+    local entries
+    entries="$(iter_entries)"
+    if [[ -z "$entries" ]]; then
+        echo "(no directories registered)"
+        return
+    fi
+
+    local path resolved tag label
+    while IFS= read -r path; do
+        if [[ ! -e "$path" ]]; then
+            echo "=== $path [missing] ==="
+            continue
+        fi
+        resolved="$(realpath -e "$path")"
+        tag="index-only"
+        if [[ -O "$resolved" ]]; then
+            has_flag "$resolved" && tag="xattr:ok" || tag="xattr:missing"
+        fi
+        label="$path"
+        [[ "$path" != "$resolved" ]] && label="$path -> $resolved"
+        echo "=== $label [$tag] ==="
+        run_vmtouch "${VMTOUCH_OPTS[@]}" "$resolved"
+    done <<< "$entries"
+}
+
+# Internal worker invoked in parallel by cmd_run
+cmd_touch_one() {
+    local target="$1"
+    local avail
+    avail="$(avail_mb)"
+    if (( avail < MIN_AVAIL_MB )); then
+        printf 'SKIP (low RAM %s MiB): %s\n' "$avail" "$target"
+        return 0
+    fi
+
+    local out touched elapsed
+    out="$(ionice -c 3 nice -n 19 vmtouch -t "${VMTOUCH_OPTS[@]}" "$target" 2>&1 \
+        | awk '!/^vmtouch: WARNING: not following symbolic link /')" || true
+
+    touched="$(awk '/Touched Pages:/ { sub(/^.*Touched Pages:[[:space:]]*/, ""); print }' <<< "$out")"
+    elapsed="$(awk '/Elapsed:/ { sub(/^.*Elapsed:[[:space:]]*/, ""); print }' <<< "$out")"
+
+    if [[ -n "$touched" ]]; then
+        printf 'OK   %-45s  %s (%s)\n' "$target" "$touched" "${elapsed:-?}"
+    fi
+}
+
+cmd_run() {
+    local t_start t_end elapsed_ms
+    t_start="$(date +%s%3N)"
+
+    {
+        echo "--- precache run: $(date -Is) (jobs=$JOBS, MemAvailable=$(avail_mb) MiB) ---"
+
+        local work_file lib_batch
+        work_file="$(mktemp)"
+        lib_batch="$(mktemp)"
+        trap 'rm -f "$work_file" "$lib_batch"' RETURN
+
+        # 1. Warm shared libraries first (fast batch, shared across all GUI apps)
+        collect_lib_files_nul > "$lib_batch"
+        if [[ -s "$lib_batch" ]]; then
+            local avail out touched elapsed
+            avail="$(avail_mb)"
+            if (( avail >= MIN_AVAIL_MB )); then
+                out="$(ionice -c 3 nice -n 19 vmtouch -t -0 -b "$lib_batch" "${VMTOUCH_OPTS[@]}" 2>&1 \
+                    | awk '!/^vmtouch: WARNING: not following symbolic link /')" || true
+                touched="$(awk '/Touched Pages:/ { sub(/^.*Touched Pages:[[:space:]]*/, ""); print }' <<< "$out")"
+                elapsed="$(awk '/Elapsed:/ { sub(/^.*Elapsed:[[:space:]]*/, ""); print }' <<< "$out")"
+                [[ -n "$touched" ]] && printf 'OK   %-45s  %s (%s)\n' "[shared-libs]" "$touched" "${elapsed:-?}"
+            fi
+        fi
+
+        # 2. Build NUL-delimited directory work queue in dirs.list priority order
+        local path resolved
+        while IFS= read -r path; do
+            if [[ ! -e "$path" ]]; then
+                echo "SKIP (missing): $path"
+                continue
+            fi
+            resolved="$(realpath -e "$path")"
+            if [[ -O "$resolved" ]] && ! has_flag "$resolved"; then
+                echo "SKIP (xattr removed): $path"
+                continue
+            fi
+
+            if [[ -d "$resolved" ]]; then
+                local -a subdirs=()
+                local -a topfiles=()
+                local item
+                while IFS= read -r -d '' item; do
+                    if [[ -d "$item" ]]; then
+                        subdirs+=("$item")
+                    elif [[ -f "$item" ]]; then
+                        topfiles+=("$item")
+                    fi
+                done < <(find "$resolved" -mindepth 1 -maxdepth 1 -not -type l -print0 2>/dev/null)
+
+                if (( ${#subdirs[@]} >= FANOUT_SUBDIRS )); then
+                    if (( ${#topfiles[@]} > 0 )); then
+                        ionice -c 3 nice -n 19 vmtouch -t "${VMTOUCH_OPTS[@]}" "${topfiles[@]}" >/dev/null 2>&1 || true
+                    fi
+                    printf '%s\0' "${subdirs[@]}" >> "$work_file"
+                else
+                    printf '%s\0' "$resolved" >> "$work_file"
+                fi
+            else
+                printf '%s\0' "$resolved" >> "$work_file"
+            fi
+        done < <(iter_entries)
+
+        if [[ -s "$work_file" ]]; then
+            xargs -0 -P "$JOBS" -n 1 "$SELF" _touch-one < "$work_file"
+        fi
+
+        t_end="$(date +%s%3N)"
+        elapsed_ms=$(( t_end - t_start ))
+        printf 'DONE in %d.%03ds (MemAvailable: %s MiB)\n' \
+            $(( elapsed_ms / 1000 )) $(( elapsed_ms % 1000 )) "$(avail_mb)"
+    } | tee -a "$LOG_FILE"
+}
+
+cmd_evict() {
+    if [[ $# -ge 1 ]]; then
+        local resolved
+        resolved="$(realpath -e "$1")"
+        run_vmtouch -e "${VMTOUCH_OPTS[@]}" "$resolved"
+        return
+    fi
+
+    local lib_batch
+    lib_batch="$(mktemp)"
+    trap 'rm -f "$lib_batch"' RETURN
+    collect_lib_files_nul > "$lib_batch"
+    if [[ -s "$lib_batch" ]]; then
+        echo "EVICTING: [shared-libs]"
+        run_vmtouch -e -0 -b "$lib_batch" "${VMTOUCH_OPTS[@]}" || true
+    fi
+
+    local path resolved
+    while IFS= read -r path; do
+        [[ -e "$path" ]] || continue
+        resolved="$(realpath -e "$path")"
+        echo "EVICTING: $path"
+        run_vmtouch -e "${VMTOUCH_OPTS[@]}" "$resolved" || true
+    done < <(iter_entries)
+}
+
+case "${1:-}" in
+    add)         [[ $# -eq 2 ]] || { echo "Usage: precache add <path>" >&2; exit 1; }; cmd_add "$2" ;;
+    remove)      [[ $# -eq 2 ]] || { echo "Usage: precache remove <path>" >&2; exit 1; }; cmd_remove "$2" ;;
+    add-libs)    [[ $# -ge 2 ]] || { echo "Usage: precache add-libs <binary>..." >&2; exit 1; }; shift; cmd_add_libs "$@" ;;
+    remove-libs) [[ $# -eq 2 ]] || { echo "Usage: precache remove-libs <binary>" >&2; exit 1; }; cmd_remove_libs "$2" ;;
+    list)        cmd_list ;;
+    status)      cmd_status ;;
+    run)         cmd_run ;;
+    evict)       shift; cmd_evict "$@" ;;
+    _touch-one)  [[ $# -eq 2 ]] || exit 1; cmd_touch_one "$2" ;;
+    *)
+        echo "Usage: precache {add|remove|add-libs|remove-libs|list|status|run|evict}" >&2
+        exit 1
+        ;;
+esac
