@@ -16,12 +16,12 @@ Each layer mirrors `/`:
 | --- | --- |
 | `/usr/local/etc/sway/config`, `config.d/` | Main Sway config + distro/host drop-ins (`~/.config/sway/config.d/*` read last) |
 | `/usr/local/etc/desktop-session.d/*.sh` | GPU/session env and `SWAY_FLAGS` sourced by `sway-session` and `plasma-session` |
-| `/usr/local/bin/` | `sway-session`, `plasma-session`, `bar-toggle`, `brightness-step`, `screenshot_*_wl`, `sunshine-session`, `sway-headless-fallback`, host wrappers (`lutris`, `unityhub`) |
+| `/usr/local/bin/` | `sway-session`, `plasma-session`, `bar-toggle`, `brightness-step`, `foot-tmux`, `precache`, `screenshot_*_wl`, `sunshine-session`, `sway-headless-fallback`, host wrappers (`lutris`, `unityhub`) |
 | `/usr/local/etc/xdg/`, `/etc/profile.d/sway-dotfiles.sh` | `foot/foot.ini`, `kdeglobals`, `dolphinrc`, `kiorc`, `mimeapps.list` (prepended to `XDG_CONFIG_DIRS`; adds `~/.local/bin` to `PATH`) |
 | `/etc/gtk-3.0/settings.ini`, `/etc/dconf/` | Dark theme, cursor, and font hinting/subpixel defaults (compiled via `dconf update`) |
 | `/etc/fonts/conf.d/15-*.conf`, `16-*.conf` | Antialiasing/hinting and host subpixel RGB (loaded before `50-user.conf`) |
-| `/etc/pipewire/`, `/etc/wireplumber/` | Disable X11 bell, PulseAudio min quantum, host DAC rates/format |
-| `/etc/swaylock/config`, `/etc/mpv/mpv.conf`, `/etc/udev/rules.d/` | Lock color, mpv defaults, peripheral udev rules |
+| `/etc/pipewire/`, `/etc/wireplumber/` | Disable X11 bell, PulseAudio min quantum, no idle suspend for audio devices, host DAC rates/format |
+| `/etc/swaylock/config`, `/etc/mpv/mpv.conf`, `/etc/udev/rules.d/` | Lock color, mpv defaults, peripheral and NVMe scheduler udev rules |
 | `/var/lib/flatpak/overrides/` | `global` dark theme and host app overrides (edit in repo; `flatpak override` replaces symlinks) |
 | `/usr/local/share/sway-dotfiles/sunshine.conf` | Opt-in per-user Sunshine snippet |
 
