@@ -20,10 +20,10 @@ exec dbus-update-activation-environment --all
 include /etc/sway/config.d/*
 include /usr/local/etc/sway/config.d/*
 
-# Lock after 10 min idle. Displays stay powered on so they can still be
+# Lock after 30 min idle. Displays stay powered on so they can still be
 # captured (for example by Sunshine).
 exec swayidle -w \
-    timeout 600 'swaylock -f' \
+    timeout 1800 'swaylock -f' \
     before-sleep 'swaylock -f'
 
 bindsym XF86AudioRaiseVolume exec wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 10%+
