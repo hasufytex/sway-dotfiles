@@ -1,0 +1,58 @@
+#!/bin/sh
+# Ctrl+q: focus a tmux terminal on the current workspace, or open one
+# in a grouped tmux session (sharing windows, independent active window).
+
+con_id=$(swaymsg -t get_tree | jq -r '
+  .nodes[].nodes[]
+  | select(.type == "workspace" and (.focused or any(.. | objects; .focused == true)))
+  | .. | objects
+  | select(.app_id? == "foot-tmux")
+  | .id
+' | head -n 1)
+
+if [ -z "$con_id" ]; then
+  client_pids=$(tmux list-clients -F '#{client_pid}' 2>/dev/null || true)
+  if [ -n "$client_pids" ]; then
+    ancestors=" "
+    for pid in $client_pids; do
+      while [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null; do
+        ancestors="${ancestors}${pid} "
+        pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+      done
+    done
+
+    for entry in $(swaymsg -t get_tree | jq -r '
+      .nodes[].nodes[]
+      | select(.type == "workspace" and (.focused or any(.. | objects; .focused == true)))
+      | .. | objects
+      | select(.app_id? == "foot" and .pid? != null)
+      | "\(.id):\(.pid)"
+    '); do
+      cid=${entry%%:*}
+      fpid=${entry#*:}
+      case "$ancestors" in
+        *" $fpid "*)
+          con_id=$cid
+          break
+          ;;
+      esac
+    done
+  fi
+fi
+
+if [ -n "$con_id" ]; then
+  exec swaymsg "[con_id=$con_id] focus" >/dev/null
+fi
+
+exec foot --app-id=foot-tmux sh -c '
+  if tmux has-session -t =main 2>/dev/null; then
+    base=main
+  else
+    base=$(tmux list-sessions -F "#{?#{==:#{destroy-unattached},off},#{session_name},}" 2>/dev/null | sed "/^$/d" | head -n 1)
+    if [ -z "$base" ]; then
+      tmux new-session -d -s main
+      base=main
+    fi
+  fi
+  exec tmux new-session -t "$base" \; set-option destroy-unattached on
+'

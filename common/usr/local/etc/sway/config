@@ -47,6 +47,7 @@ tiling_drag enable
 # Use --to-code on character/number bindings so they keep working when
 # switched to the Bulgarian layout (translated from the first layout, us).
 bindsym --to-code $mod+q exec foot
+bindsym --to-code --no-repeat Ctrl+q exec foot-tmux
 bindsym --to-code $mod+e exec dolphin
 bindsym --to-code $mod+c kill
 
